@@ -297,7 +297,7 @@ public class JdbcPlatformRepository implements PlatformRepository, RuntimeRecove
                 SELECT r.*, rr.endpoint runtime_endpoint, av.artifact_uri, av.digest,
                        av.manifest::text manifest_json, dr.configuration::text configuration_json,
                        mcp.mcp_servers::text mcp_servers_json,
-                       aad.document_canonical agent_document,
+                       aad.document_canonical agent_document, ap.external_source::text external_source,
                        (reb.deployment_revision_id IS NOT NULL) durable_execution_authority
                 FROM platform_run r
                 JOIN runtime_registration rr ON rr.id=r.runtime_id
@@ -307,6 +307,7 @@ public class JdbcPlatformRepository implements PlatformRepository, RuntimeRecove
                 LEFT JOIN runtime_execution_binding reb ON reb.deployment_revision_id=r.deployment_revision_id
                 -- agent 文档按 agent_version 的 digest 取；它是发布时写入的同一份字节
                 LEFT JOIN agent_artifact_document aad ON aad.digest=av.digest
+                LEFT JOIN agent_publication ap ON ap.agent_version_id=av.id
                 WHERE r.id=?
                 """, (rs, row) -> {
             // sibling mcpServers 从 companion 表加载；不触碰 exact-4 configuration_json
@@ -324,7 +325,8 @@ public class JdbcPlatformRepository implements PlatformRepository, RuntimeRecove
                     rs.getObject("conversation_id", UUID.class),
                     // 已发布的 agent 文档：runtime 用它注入 prompt，缺失表示该 Run 不绑定 agent
                     rs.getString("agent_document"));
-            return new RuntimeDispatchSnapshot(request, RunStatus.valueOf(rs.getString("status")));
+            return new RuntimeDispatchSnapshot(request, RunStatus.valueOf(rs.getString("status")),
+                    rs.getString("external_source"));
         }, runId);
         return rows.stream().findFirst();
     }

@@ -50,7 +50,7 @@ public class MyBatisDeploymentAdmissions implements DeploymentAdmissions {
         var value=publications.stored(versionId);
         if(value==null) throw new DeploymentAdmissionException(SOURCE_MISMATCH);
         return new Source(value.documentCanonical(),value.artifactDigest(),value.runtimeId(),value.catalogDigest(),
-                value.hostStateLineageId(),value.runtimeInstalledAgentId());
+                value.hostStateLineageId(),value.runtimeInstalledAgentId(),value.externalSource());
     }
     @Override public Optional<Deployment> replay(String principal,String key,String hash) {
         var command=mapper.command(principal,key);

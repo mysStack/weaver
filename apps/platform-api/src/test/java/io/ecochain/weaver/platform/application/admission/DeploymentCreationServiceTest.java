@@ -13,6 +13,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.ecochain.weaver.platform.application.ControlPlaneService;
 import io.ecochain.weaver.platform.application.publication.AgentHostGateway;
+import io.ecochain.weaver.platform.application.publication.ExternalArtifacts;
+import io.ecochain.weaver.platform.application.publication.PublicationException;
 import io.ecochain.weaver.platform.application.remotemcp.RemoteMcpMountService;
 import io.ecochain.weaver.platform.application.remotemcp.RemoteMcpServersValidator;
 import io.ecochain.weaver.platform.application.security.Authorizer;
@@ -46,6 +48,7 @@ class DeploymentCreationServiceTest {
     private RemoteMcpMountService remoteMcp;
     private RemoteMcpServersValidator remoteMcpValidator;
     private DeploymentCreationService service;
+    private final ExternalArtifacts externalArtifacts = mock(ExternalArtifacts.class);
 
     private final UUID versionId = UUID.randomUUID();
     private final UUID runtimeId = UUID.randomUUID();
@@ -66,7 +69,8 @@ class DeploymentCreationServiceTest {
         when(remoteMcp.slotsForAdmission(any())).thenReturn(JsonNodeFactory.instance.arrayNode());
         when(remoteMcpValidator.validateAndNormalize(any(), any())).thenReturn(JsonNodeFactory.instance.arrayNode());
         service = new DeploymentCreationService(admissions, versions, legacy, hosts, authority,
-                authorizer, identities, ids, remoteMcp, remoteMcpValidator);
+                authorizer, identities, ids, remoteMcp, remoteMcpValidator,
+                externalArtifacts);
     }
 
     private void givenVersion(String artifactScheme, String manifestKind) {
@@ -177,10 +181,23 @@ class DeploymentCreationServiceTest {
     }
 
     @Test
+    void changedPackageStopsAdmissionBeforeContactingHost() {
+        givenVersion(AGENT_DATA, "agent-data");
+        String digest = "sha256:" + "a".repeat(64);
+        when(admissions.source(versionId)).thenReturn(new DeploymentAdmissions.Source("{}", digest,
+                runtimeId, "sha256:" + "d".repeat(64), UUID.randomUUID(), null, "external-ref"));
+        org.mockito.Mockito.doThrow(new PublicationException(PublicationException.Kind.EXTERNAL_MISMATCH))
+                .when(externalArtifacts).verify("external-ref", runtimeId, "{}", digest);
+        assertThatThrownBy(() -> service.create("d", versionId, runtimeId, policy("p", 1000, 100), null, "key"))
+                .isInstanceOf(DeploymentAdmissionException.class).hasMessage("external-artifact-mismatch");
+        verifyNoInteractions(hosts, authority);
+    }
+
+    @Test
     void mismatchedSourceIsRefused() {
         givenVersion(AGENT_DATA, "agent-data");
         when(admissions.source(versionId)).thenReturn(new DeploymentAdmissions.Source("{}", "sha256:" + "c".repeat(64),
-                runtimeId, "sha256:" + "d".repeat(64), UUID.randomUUID(), null));
+                runtimeId, "sha256:" + "d".repeat(64), UUID.randomUUID(), null, null));
         var configuration = policy("p", 1_000, 100);
         assertThatThrownBy(() -> service.create("d", versionId, runtimeId, configuration, null, "key"))
                 .isInstanceOf(DeploymentAdmissionException.class)

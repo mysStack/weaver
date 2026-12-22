@@ -298,7 +298,8 @@ class PiDurableHostEndToEndIT {
                 List.of(new PiRuntimeExecutionPort(registration)));
         return new io.ecochain.weaver.platform.infrastructure.runtime.RunDispatcher(
                 runs, outbox, platform, snapshots, strategy, json, Clock.systemUTC(), openAdmission(),
-                passthroughSticky(), Duration.ofSeconds(30), Duration.ofSeconds(30), 10);
+                passthroughSticky(), new io.ecochain.weaver.platform.application.publication.ExternalArtifacts("", platform),
+                Duration.ofSeconds(30), Duration.ofSeconds(30), 10);
     }
 
     private String catalogDigest() throws Exception {
@@ -428,7 +429,8 @@ class PiDurableHostEndToEndIT {
         var strategy = new RoutingRuntimeExecutionStrategy(mock(RuntimeRunGateway.class),
                 List.of(new PiRuntimeExecutionPort(registration)));
         var dispatcher = new RunDispatcher(runs, outbox, platform, snapshots, strategy, json,
-                Clock.systemUTC(), openAdmission(), passthroughSticky(), Duration.ofSeconds(30), Duration.ofSeconds(30), 10);
+                Clock.systemUTC(), openAdmission(), passthroughSticky(),
+                new io.ecochain.weaver.platform.application.publication.ExternalArtifacts("", platform), Duration.ofSeconds(30), Duration.ofSeconds(30), 10);
         dispatcher.dispatchPending();
     }
 

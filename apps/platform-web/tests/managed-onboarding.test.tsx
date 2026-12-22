@@ -51,6 +51,23 @@ function mount(page: JSX.Element) {
 }
 
 describe('managed Agent authoring (component contract tests, not browser acceptance)', () => {
+  it('publishes a pinned external package without accepting a location', async () => {
+    const publish = vi.spyOn(platformClient, 'publishAgentVersion').mockResolvedValue(version);
+    mount(<CreateVersionDialog agents={[agent]} initialAgentId={agent.id} onClose={vi.fn()} />);
+    await screen.findByRole('option', { name: 'installed-report' });
+    await userEvent.selectOptions(screen.getByLabelText('Publication mode'), 'external');
+    fireEvent.change(screen.getByLabelText('Version'), { target: { value: '1.0.0' } });
+    fireEvent.change(screen.getByLabelText('External artifact ID'), { target: { value: '../bad' } });
+    fireEvent.change(screen.getByLabelText('Package digest'), { target: { value: digest } });
+    await userEvent.click(screen.getByRole('button', { name: 'Publish version' }));
+    expect(publish).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('External artifact ID'), { target: { value: 'hello-v1' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Publish version' }));
+    await waitFor(() => expect(publish).toHaveBeenCalledWith(agent.id, { version: '1.0.0', source: {
+      kind: 'external', runtimeId: runtime.id, artifactId: 'hello-v1', packageDigest: digest, catalogDigest: digest,
+    } }, expect.any(String)));
+  });
+
   it('publishes an installed artifact without browser URI/digest authoring', async () => {
     const publish = vi.spyOn(platformClient, 'publishAgentVersion').mockResolvedValue(version);
     const close = vi.fn();

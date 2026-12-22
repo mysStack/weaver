@@ -5,6 +5,10 @@ public final class PublicationException extends RuntimeException {
     public enum Kind {
         INVALID_REQUEST(400, "publication-invalid-request"),
         SOURCE_NOT_APPROVED(422, "publication-source-not-approved"),
+        EXTERNAL_UNAVAILABLE(503, "external-artifact-unavailable"),
+        EXTERNAL_INVALID(422, "external-artifact-invalid"),
+        EXTERNAL_MISMATCH(409, "external-artifact-mismatch"),
+        EXTERNAL_INCOMPATIBLE(422, "external-artifact-incompatible"),
         CATALOG_STALE(409, "publication-catalog-stale"),
         IDEMPOTENCY_CONFLICT(409, "publication-idempotency-conflict"),
         VERSION_CONFLICT(409, "publication-version-conflict"),

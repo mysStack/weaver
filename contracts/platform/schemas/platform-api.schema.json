@@ -778,7 +778,11 @@
             "deployment-host-unavailable",
             "deployment-host-not-approved",
             "managed-admission-required",
-            "deployment-state-integrity"
+            "deployment-state-integrity",
+            "external-artifact-unavailable",
+            "external-artifact-invalid",
+            "external-artifact-mismatch",
+            "external-artifact-incompatible"
           ]
         },
         "instance": {
@@ -884,6 +888,38 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "runtimeId",
+            "artifactId",
+            "packageDigest",
+            "catalogDigest"
+          ],
+          "properties": {
+            "kind": {
+              "const": "external"
+            },
+            "runtimeId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "artifactId": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(?![\\s\\S])"
+            },
+            "packageDigest": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            "catalogDigest": {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },
@@ -941,7 +977,11 @@
             "publication-host-not-approved",
             "publication-state-integrity",
             "managed-publication-required",
-            "managed-admission-required"
+            "managed-admission-required",
+            "external-artifact-unavailable",
+            "external-artifact-invalid",
+            "external-artifact-mismatch",
+            "external-artifact-incompatible"
           ]
         },
         "instance": {

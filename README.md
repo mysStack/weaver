@@ -54,6 +54,8 @@ image. To keep the demo stack running, omit `--once` and stop it with Ctrl+C. Th
 listen on loopback ports `18080` and `8092` by default. If either is busy, choose free ports with
 `WEAVER_API_PORT` and `WEAVER_HOST_PORT`.
 
+See the [external Agent example](examples/external-agent/README.md) to build a pinned package, deploy it and verify that changed or missing packages block new runs.
+
 ## Requirements
 
 - Node.js `^22.19.0 || >=24.0.0`

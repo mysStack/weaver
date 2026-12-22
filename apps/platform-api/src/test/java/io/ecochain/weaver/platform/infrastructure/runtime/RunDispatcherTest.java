@@ -1,6 +1,7 @@
 package io.ecochain.weaver.platform.infrastructure.runtime;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.ecochain.weaver.platform.application.publication.ExternalArtifacts;
 import io.ecochain.weaver.platform.application.pool.ConversationStickyService;
 import io.ecochain.weaver.platform.application.runtime.RuntimeExecutionStrategy;
 import io.ecochain.weaver.platform.application.runtime.RuntimeExecutionRequest;
@@ -61,7 +62,7 @@ class RunDispatcherTest {
         sticky = mock(ConversationStickyService.class);
         when(sticky.applySticky(org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> invocation.getArgument(0));
         dispatcher = new RunDispatcher(runs, outbox, platform, snapshots, runtime, new ObjectMapper(),
-                Clock.fixed(NOW, ZoneOffset.UTC), admission, sticky, LEASE, TIMEOUT, 10);
+                Clock.fixed(NOW, ZoneOffset.UTC), admission, sticky, new ExternalArtifacts("", platform), LEASE, TIMEOUT, 10);
         when(admission.acquire(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.anyLong())).thenAnswer(invocation -> {
             UUID runtimeId = invocation.getArgument(0);
@@ -76,6 +77,32 @@ class RunDispatcherTest {
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
         owner = ownerCaptor.getValue();
         clearInvocations(outbox);
+    }
+
+    @Test
+    void missingExternalPackagePreventsDispatchWithoutOverwritingAnUncertainAcceptance() {
+        for (long fence : new long[] {1, 2}) {
+            UUID runId = UUID.randomUUID(), eventId = UUID.randomUUID();
+            Run claimed = run(runId, RunStatus.DISPATCHING, null);
+            DispatchFixture data = dispatchData(claimed, fence);
+            String external = """
+                    {"artifactId":"hello","version":"v1","packageDigest":"%s","requiredCapabilities":[]}
+                    """.formatted(data.request().artifactDigest());
+            when(runs.claimDispatchable(runId, owner, LEASE, NOW)).thenReturn(Optional.of(claimed));
+            when(snapshots.load(runId)).thenReturn(Optional.of(new RuntimeDispatchSnapshotPort.RuntimeDispatchSnapshot(
+                    data.request(), claimed.status(), external)));
+            when(platform.rejectFirstDispatch(runId, owner, 1, claimed.stateVersion(), NOW)).thenReturn(true);
+            when(outbox.publish(eventId, owner, 13, NOW)).thenReturn(true);
+            dispatcher.process(work(eventId, runId, "run.dispatch", "{}", 13, 1));
+            if (fence == 1) {
+                verify(platform).rejectFirstDispatch(runId, owner, 1, claimed.stateVersion(), NOW);
+                verify(outbox).publish(eventId, owner, 13, NOW);
+            } else {
+                verify(platform, never()).rejectFirstDispatch(runId, owner, fence, claimed.stateVersion(), NOW);
+                verify(outbox).retry(eventId, owner, 13, NOW.plusSeconds(2));
+            }
+        }
+        verify(runtime, never()).dispatch(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -519,7 +546,7 @@ class RunDispatcherTest {
     }
 
     private static RuntimeDispatchSnapshotPort.RuntimeDispatchSnapshot snapshot(DispatchFixture data) {
-        return new RuntimeDispatchSnapshotPort.RuntimeDispatchSnapshot(data.request(), data.run().status());
+        return new RuntimeDispatchSnapshotPort.RuntimeDispatchSnapshot(data.request(), data.run().status(), null);
     }
 
     private static RuntimeCancellationRequest cancellation(DispatchFixture data,

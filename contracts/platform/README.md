@@ -75,9 +75,22 @@ or either completed UI onboarding path.
 ## Immutable Agent publication
 
 `POST /api/v1/agents/{agentId}/publications` uses Platform user identity and a
-required `Idempotency-Key`. `CreateAgentPublicationRequest` selects either an
-installed approved prebuilt artifact or a declarative prompt/tool/schema source
-from the trusted Runtime catalog. This is data publication, not code upload.
+required `Idempotency-Key`. `CreateAgentPublicationRequest` accepts a prebuilt
+artifact, a declarative definition or a pinned external data package. All three
+use the trusted Runtime catalog. Only prebuilt data can target a fixed preset.
+
+For `source.kind=external`, supply `runtimeId`, `catalogDigest`, a flat
+`artifactId` and `packageDigest`. The operator provisions a directory of
+`<artifactId>.json` files. The full canonical UTF-8 package (at most 4 MiB)
+has exactly `version`, `requiredCapabilities` and `document`. The version must
+match the publication label. Required capabilities are sorted, unique identifiers
+(up to 128 entries, each matching `[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}`).
+The package digest covers all three fields. Only the inner canonical
+`agent-data` document contributes to the existing AgentVersion digest and URI.
+Same-agent document uniqueness still applies. Revalidate the external package
+and registered Runtime capabilities before new deployment and dispatch. A
+failed check never selects another version. See the
+[external publisher](../../examples/external-agent/README.md) for examples and diagnostics.
 
 The server stores exact canonical content and immutable Version/provenance plus
 the command and audit in one PostgreSQL transaction. First success returns 201;

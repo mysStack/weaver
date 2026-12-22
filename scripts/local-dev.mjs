@@ -8,6 +8,7 @@
  * Usage:
  *   DEEPSEEK_API_KEY=sk-... node scripts/local-dev.mjs   # real DeepSeek model
  *   node scripts/local-dev.mjs --model faux              # no key, local faux model
+ *   node scripts/local-dev.mjs --external --model faux --once  # external package + drift checks
  *   node scripts/local-dev.mjs --once                    # run once, then stop everything
  *   Ctrl+C                                              # stop this instance
  *
@@ -20,7 +21,7 @@
 /* global fetch, setTimeout -- Node 内置全局，eslint.config.js 只声明了 Buffer/console/process */
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, unlinkSync, rmdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createPortProbe } from "node:net";
 import { tmpdir } from "node:os";
@@ -51,6 +52,7 @@ const GREETING = "Hello, world!";
 
 const args = process.argv.slice(2);
 const ONCE = args.includes("--once");
+const EXTERNAL = args.includes("--external");
 const MODEL_MODE = args.includes("--model") ? args[args.indexOf("--model") + 1] ?? "real"
   : (process.env.DEEPSEEK_API_KEY ? "real" : "faux");
 const MODEL_ID = process.env.WEAVER_MODEL_ID ?? "deepseek-flash";
@@ -107,7 +109,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function ensurePg() {
   const res = run("docker", ["run", "-d", "--rm", "-p", "127.0.0.1::5432",
     "-e", "POSTGRES_USER=weaver", "-e", "POSTGRES_PASSWORD=weaver", "-e", "POSTGRES_DB=weaver",
-    "postgres:16"]);
+    EXTERNAL ? "postgres:16-alpine" : "postgres:16"]);
   const id = res.stdout?.trim();
   if (res.status !== 0 || !id || !/^[a-f0-9]{64}$/.test(id)) {
     throw new Error(`failed to start the demo PostgreSQL container: ${res.stderr?.trim() || res.error?.message || "missing container ID"}`);
@@ -248,6 +250,16 @@ async function catalogDigest() {
   return body.catalogDigest;
 }
 
+function publishExternal() {
+  const directory = mkdtempSync(join(tmpdir(), "weaver-external-"));
+  const build = run(process.execPath, [join(REPO, "examples/external-agent/publish.mjs"), directory]);
+  if (build.status !== 0) throw new Error("external package build failed");
+  const external = JSON.parse(build.stdout);
+  process.env.WEAVER_EXTERNAL_ARTIFACTS_DIR = directory;
+  log("external package published", external);
+  return external;
+}
+
 async function main() {
   if (args.includes("--down")) throw new Error("Stop the demo in the terminal that started it with Ctrl+C.");
   if (!MODEL_MODE || !["real", "faux"].includes(MODEL_MODE)) die("--model must be real or faux");
@@ -262,6 +274,7 @@ async function main() {
 
   await requireFreePort(API_PORT);
   await requireFreePort(HOST_PORT);
+  const external = EXTERNAL ? publishExternal() : undefined;
   await startApi(await ensurePg());
   const runtimeId = await registerRuntime();
   await startHost(runtimeId);
@@ -275,7 +288,9 @@ async function main() {
 
   const publication = await http("POST", `/api/v1/agents/${agent.id}/publications`, {
     version: "1.0.0",
-    source: {
+    source: external ? {
+      kind: "external", runtimeId, catalogDigest: await catalogDigest(), ...external,
+    } : {
       kind: "declarative",
       runtimeId,
       compositionId: COMPOSITION_ID,
@@ -333,11 +348,41 @@ async function main() {
   const { events } = await http("GET", `/api/v1/runs/${run.id}/events`);
   if (!Array.isArray(events) || events.length === 0) throw new Error("Run did not record any events");
 
+  if (terminal.agentVersionId !== publication.id) throw new Error("Run did not use the published version");
+  if (external && ONCE) {
+    const directory = process.env.WEAVER_EXTERNAL_ARTIFACTS_DIR;
+    const file = join(directory, external.artifactId + ".json");
+    // Only replace the temporary fixture created above, never a configured user repository.
+    renameSync(file, file + ".original");
+    const expectBlocked = async (reason) => {
+      const attempt = await http("POST", path, request, randomUUID(), invokerHeader);
+      await waitFor(async () => {
+        const result = await http("GET", `/api/v1/runs/${attempt.id}`);
+        return result.status === "failed" && !result.sessionId;
+      }, reason, 30_000);
+      log(reason, attempt.id);
+    };
+    writeFileSync(file, "{}", { flag: "wx" });
+    await expectBlocked("replaced package blocked");
+    unlinkSync(file);
+    await expectBlocked("missing package blocked");
+    const history = await http("GET", `/api/v1/agents/${agent.id}/versions`);
+    const original = history.items.find((version) => version.id === terminal.agentVersionId);
+    if (original?.digest !== publication.digest || original.version !== publication.version) {
+      throw new Error("historical Run did not retain its version and digest");
+    }
+    log("historical version and digest verified");
+    unlinkSync(file + ".original");
+    rmdirSync(directory);
+  }
+
   console.log("\n=== run result ===");
   console.log(JSON.stringify({
     invocationKey: INVOCATION_KEY,
     runId: run.id,
     replayRunId: replay.id,
+    agentVersionId: publication.id,
+    documentDigest: publication.digest,
     deploymentRevisionId: run.deploymentRevisionId,
     status: terminal.status,
     output: terminal.result?.output,

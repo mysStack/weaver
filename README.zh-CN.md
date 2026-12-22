@@ -46,6 +46,8 @@ node scripts/local-dev.mjs --model real --once
 在启动它的终端按 Ctrl+C 停止。API 和 Runtime 默认监听本机的 `18080` 和 `8092` 端口。如遇冲突，请用
 `WEAVER_API_PORT` 和 `WEAVER_HOST_PORT` 指定空闲端口。
 
+[外部 Agent 制品示例](examples/external-agent/README.md)演示如何独立构建、登记和部署制品，并验证文件被替换或丢失时新请求会被拦截。
+
 ## 环境要求
 
 - Node.js `^22.19.0 || >=24.0.0`

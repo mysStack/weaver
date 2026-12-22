@@ -1,6 +1,7 @@
 package io.ecochain.weaver.platform.infrastructure.runtime;
 
 import io.ecochain.weaver.platform.domain.model.Run;
+import io.ecochain.weaver.platform.application.publication.PublicationException;
 import io.ecochain.weaver.platform.application.pool.ConversationStickyService;
 import io.ecochain.weaver.platform.application.runtime.RuntimeAdmissionGate;
 import io.ecochain.weaver.platform.application.runtime.RuntimeCancellationRequest;
@@ -12,6 +13,7 @@ import io.ecochain.weaver.platform.domain.repository.PlatformRepository;
 import io.ecochain.weaver.platform.domain.repository.RunRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.ecochain.weaver.platform.application.publication.ExternalArtifacts;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -32,6 +34,7 @@ import java.util.UUID;
 @ConditionalOnProperty(name = "weaver.platform.dispatcher.enabled", havingValue = "true")
 public class RunDispatcher {
     private static final Logger LOG = LoggerFactory.getLogger(RunDispatcher.class);
+    private final ExternalArtifacts externalArtifacts;
     private final RunRepository runs;
     private final OutboxRepository outbox;
     private final PlatformRepository platform;
@@ -52,10 +55,11 @@ public class RunDispatcher {
                          RuntimeExecutionStrategy runtime,
                          ObjectMapper json, Clock clock,
                          RuntimeAdmissionGate runtimeAdmission,
-                         ConversationStickyService sticky,
+                         ConversationStickyService sticky, ExternalArtifacts externalArtifacts,
                          @Value("${weaver.platform.dispatcher.lease-duration:PT30S}") Duration leaseDuration,
                          @Value("${weaver.platform.dispatcher.request-timeout:PT10S}") Duration requestTimeout,
                          @Value("${weaver.platform.dispatcher.batch-size:10}") int batchSize) {
+        this.externalArtifacts = externalArtifacts;
         this.runs = runs;
         this.outbox = outbox;
         this.platform = platform;
@@ -112,6 +116,22 @@ public class RunDispatcher {
         // app sticky：热期内优先粘住首次成功的副本；NotReady 由运输层失败后清 sticky 改挂
         RuntimeExecutionRequest request = sticky.applySticky(snapshot.request());
         requireClaimedSnapshot(request, snapshot.status(), claimed);
+        if (snapshot.externalSource() != null) {
+            try {
+                externalArtifacts.verify(snapshot.externalSource(), request.runtimeId(),
+                        request.agentDocumentCanonical(), request.artifactDigest());
+            } catch (PublicationException failure) {
+                LOG.warn("External artifact check failed runId={} versionId={} reason={}",
+                        claimed.id(), request.agentVersionId(), failure.kind().code);
+                // Later claims may follow a lost acceptance. Never mark an uncertain execution failed.
+                if (request.fencingToken() != 1 || !platform.rejectFirstDispatch(claimed.id(), owner,
+                        request.fencingToken(), claimed.stateVersion(), Instant.now(clock))) throw failure;
+                if (!outbox.publish(work.eventId(), owner, work.fencingToken(), Instant.now(clock))) {
+                    throw new IllegalStateException("outbox lease lost after artifact rejection");
+                }
+                return;
+            }
+        }
         // Acquire a durable capability immediately before the remote side effect. Cancellation
         // intentionally bypasses this gate so an operator can drain active work.
         var acquisition = runtimeAdmission.acquire(claimed.runtimeId(), claimed.id(), request.fencingToken())

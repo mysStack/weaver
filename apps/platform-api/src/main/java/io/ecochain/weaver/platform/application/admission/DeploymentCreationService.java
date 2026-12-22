@@ -23,6 +23,7 @@ import static io.ecochain.weaver.platform.application.admission.DeploymentAdmiss
 
 @Service
 public class DeploymentCreationService {
+    private final ExternalArtifacts externalArtifacts;
     private final DeploymentAdmissions admissions;
     private final AgentVersionRepository versions;
     private final ControlPlaneService legacy;
@@ -41,7 +42,9 @@ public class DeploymentCreationService {
     public DeploymentCreationService(DeploymentAdmissions admissions,AgentVersionRepository versions,ControlPlaneService legacy,
             AgentHostGateway hosts,ManagedRuntimeAuthority authority,
             Authorizer authorizer,IdentityProvider identities,Supplier<UUID> ids,
-            RemoteMcpMountService remoteMcp,RemoteMcpServersValidator remoteMcpValidator) {
+            RemoteMcpMountService remoteMcp,RemoteMcpServersValidator remoteMcpValidator,
+            ExternalArtifacts externalArtifacts) {
+        this.externalArtifacts=externalArtifacts;
         this.admissions=admissions; this.versions=versions; this.legacy=legacy; this.hosts=hosts;
         this.authority=authority; this.authorizer=authorizer; this.identities=identities; this.ids=ids;
         this.remoteMcp=remoteMcp; this.remoteMcpValidator=remoteMcpValidator;
@@ -155,6 +158,9 @@ public class DeploymentCreationService {
                 .put("digest",admission.version().digest()).set("manifest",admission.manifest());
         UUID revisionId=ids.get();
         try {
+            if (source.externalSource() != null) {
+                externalArtifacts.verify(source.externalSource(), source.runtimeId(), source.canonical(), source.digest());
+            }
             var binding=authority.authority(admission.runtimeId());
             if(!source.lineageId().equals(binding.lineageId())) throw new DeploymentAdmissionException(SOURCE_MISMATCH);
             JsonNode catalog=AgentAdmissionProtocol.catalog(hosts.catalog(admission.runtimeId()),admission.runtimeId(),
@@ -169,7 +175,7 @@ public class DeploymentCreationService {
             return admissions.create(admission.principal(),admission.key(),admission.hash(),admission.name(),
                     admission.versionId(),admission.runtimeId(),revisionId,binding.endpoint().toString(),bundle,
                     admission.mcpServersJson());
-        } catch(AgentAdmissionException|DeploymentAdmissionException|IllegalArgumentException failure) {
+        } catch(AgentAdmissionException|DeploymentAdmissionException|PublicationException|IllegalArgumentException failure) {
             var replayed=admissions.replay(admission.principal(),admission.key(),admission.hash());
             if(replayed.isPresent()) return new DeploymentAdmissions.Created(false,replayed.get());
             throw translate(failure);
@@ -187,6 +193,16 @@ public class DeploymentCreationService {
     /** Host failures become their own problem codes; anything else is an invalid request. */
     static DeploymentAdmissionException translate(RuntimeException failure) {
         if(failure instanceof DeploymentAdmissionException controlled) return controlled;
+        if (failure instanceof PublicationException publication) {
+            return new DeploymentAdmissionException(switch (publication.kind()) {
+                case EXTERNAL_UNAVAILABLE -> EXTERNAL_UNAVAILABLE;
+                case EXTERNAL_INVALID -> EXTERNAL_INVALID;
+                case EXTERNAL_MISMATCH -> EXTERNAL_MISMATCH;
+                case EXTERNAL_INCOMPATIBLE -> EXTERNAL_INCOMPATIBLE;
+                case HOST_UNAVAILABLE -> HOST_UNAVAILABLE;
+                default -> STATE_INTEGRITY;
+            });
+        }
         if(failure instanceof AgentAdmissionException host) return new DeploymentAdmissionException(
                 host.kind()==AgentAdmissionException.Kind.NOT_APPROVED?HOST_NOT_APPROVED:HOST_UNAVAILABLE);
         return new DeploymentAdmissionException(INVALID_REQUEST);

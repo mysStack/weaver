@@ -14,7 +14,7 @@ import java.util.UUID;
 public interface RuntimeDispatchSnapshotPort {
     Optional<RuntimeDispatchSnapshot> load(UUID runId);
 
-    record RuntimeDispatchSnapshot(RuntimeExecutionRequest request, RunStatus status) {
+    record RuntimeDispatchSnapshot(RuntimeExecutionRequest request, RunStatus status, String externalSource) {
         public RuntimeDispatchSnapshot {
             if (request == null) throw new IllegalArgumentException("request is required");
             if (status == null) throw new IllegalArgumentException("status is required");

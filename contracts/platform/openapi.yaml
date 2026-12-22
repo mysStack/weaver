@@ -181,7 +181,7 @@ paths:
   /api/v1/agents/{agentId}/publications:
     post:
       operationId: publishAgentVersion
-      summary: Publish immutable approved prebuilt or declarative Agent data
+      summary: Publish immutable approved prebuilt, declarative or external Agent data
       description: >-
         User identity only. Idempotency scope is principal + agent.publish + key;
         hash covers agentId and the entire normalized request. A successful retry
@@ -189,6 +189,9 @@ paths:
         request under the same key conflicts. Same-agent label/digest uniqueness
         is unchanged. Stale catalog digest conflicts. Network approval occurs
         outside the atomic version/content/publication/command/audit transaction.
+        External packages are canonical data selected by flat artifactId and pinned
+        packageDigest from an operator-managed read-only directory. Only the inner
+        document digest is the AgentVersion digest. No caller-selected locations.
         No code download, credential resolution, deployment readiness or Run is
         implied. Managed versions cannot use the legacy deployment/Run path.
         Strict UTF-8 JSON only, maximum 4194304 bytes; no Content-Encoding,
@@ -513,6 +516,8 @@ paths:
         CreateManagedDeploymentRequest configuration. Atomically persists deployment,
         selected revision, immutable bundle and a dedicated admission job, initially pending.
         Same principal/key/request returns the original deployment even if Host is offline.
+        External packages are rechecked against the published snapshot and current
+        Runtime capabilities before creating a revision and before dispatch.
         Legacy deployments keep their existing configuration and key-optional behavior.
       parameters:
         - name: Idempotency-Key

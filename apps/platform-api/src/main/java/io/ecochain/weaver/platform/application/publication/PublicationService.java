@@ -17,9 +17,11 @@ public class PublicationService {
     private final PlatformRepository platform;
     private final Authorizer authorizer;
     private final IdentityProvider identities;
+    private final ExternalArtifacts externalArtifacts;
 
     public PublicationService(PublicationRepository publications, AgentHostGateway hosts, PlatformRepository platform,
-                              Authorizer authorizer, IdentityProvider identities) {
+                              Authorizer authorizer, IdentityProvider identities, ExternalArtifacts externalArtifacts) {
+        this.externalArtifacts = externalArtifacts;
         this.publications = publications; this.hosts = hosts; this.platform = platform;
         this.authorizer = authorizer; this.identities = identities;
     }
@@ -42,7 +44,9 @@ public class PublicationService {
         platform.findRuntime(request.runtimeId()).orElseThrow(() -> new ResourceNotFoundException("runtime"));
         PublicationRequest.Approved approved;
         try {
-            approved = request.approve(hosts.catalog(request.runtimeId()));
+            var external = request.sourceKind().equals("external")
+                    ? externalArtifacts.resolve(request.source(), request.runtimeId(), request.version()) : null;
+            approved = request.approve(hosts.catalog(request.runtimeId()), external);
         } catch (AgentAdmissionException | PublicationException failure) {
             // A concurrent successful request can commit while this caller's Host read fails.
             replay = publications.replay(principal, key, request.requestHash());

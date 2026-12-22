@@ -27,6 +27,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,10 +49,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @ActiveProfiles("local")
 @Testcontainers
 class PublicationIntegrationTest {
+    @org.junit.jupiter.api.io.TempDir static Path packages;
     @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
             ;
 
     @DynamicPropertySource static void configure(DynamicPropertyRegistry registry) {
+        registry.add("weaver.platform.external-artifacts.directory", () -> packages.toString());
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
@@ -85,6 +89,40 @@ class PublicationIntegrationTest {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             return catalog.deepCopy();
         }).when(hosts).catalog(runtimeId);
+    }
+
+    @Test void externalVersionPinsSourceAndDocumentAndReplaysWithoutStorage() throws Exception {
+        String key = UUID.randomUUID().toString();
+        var document = PublicationFixtures.definition("external " + agentId).put("schemaVersion", 1)
+                .put("kind", "agent-data").put("runtimeReleaseDigest", PublicationFixtures.CODE)
+                .put("compositionId", "fixture/v1");
+        var data = json.createObjectNode().put("version", "v1");
+        data.putArray("requiredCapabilities");
+        data.set("document", document);
+        var body = PublicationFixtures.request(catalog, "v1", null);
+        var source = (ObjectNode) body.path("source");
+        source.put("kind", "external").put("packageDigest", WeaverCanonicalJson.digest(data));
+        Path file = packages.resolve("report-v1.json");
+        assertThat(read(publish(key, body.toString(), 503)).path("code").asText()).isEqualTo("external-artifact-unavailable");
+        Files.writeString(file, WeaverCanonicalJson.serialize(data));
+        String original = body.toString();
+        JsonNode first = read(publish(key, original, 201));
+        UUID id = UUID.fromString(first.path("id").asText());
+        var stored = commands.stored(id);
+        assertThat(stored.sourceKind()).isEqualTo("external");
+        assertThat(json.readTree(stored.externalSource()).get("packageDigest")).isEqualTo(source.get("packageDigest"));
+        assertThat(stored.documentCanonical()).isEqualTo(WeaverCanonicalJson.serialize(document));
+        assertThat(first.path("digest").asText()).isEqualTo(WeaverCanonicalJson.digest(document));
+
+        document.put("prompt", "replacement");
+        Files.writeString(file, WeaverCanonicalJson.serialize(data));
+        assertThat(read(publish("mismatch", original, 409)).path("code").asText()).isEqualTo("external-artifact-mismatch");
+        source.put("packageDigest", WeaverCanonicalJson.digest(data));
+        assertThat(read(publish("replace", body.toString(), 409)).path("code").asText()).isEqualTo("publication-version-conflict");
+        assertThat(read(publish(key, body.toString(), 409)).path("code").asText()).isEqualTo("publication-idempotency-conflict");
+        Files.delete(file);
+        assertThat(read(publish(key, original, 200))).isEqualTo(first);
+        assertThat(commands.stored(id)).isEqualTo(stored);
     }
 
     @Test void prebuiltAndDeclarativePersistDistinctVersionsReplayOfflineAndKeepOldBytes() throws Exception {
@@ -237,7 +275,7 @@ class PublicationIntegrationTest {
                     // Both the Version and document exist, but their digest binding is wrong.
                     commands.insertPublication(rawId, first.path("digest").asText(), runtimeId,
                             catalog.path("catalogDigest").asText(),
-                            UUID.fromString(catalog.path("hostStateLineageId").asText()), null, "prebuilt", now);
+                            UUID.fromString(catalog.path("hostStateLineageId").asText()), null, "prebuilt", null, now);
                 }
                 // A raw Version alone must not satisfy the deferred command result FK.
                 return null;

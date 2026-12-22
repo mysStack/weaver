@@ -17,6 +17,10 @@ public record PublicationRequest(String version, UUID runtimeId, String sourceKi
             if (kind.equals("prebuilt")) {
                 AgentAdmissionProtocol.fields(source, "kind", "runtimeId", "artifactId", "catalogDigest");
                 identifier(source.get("artifactId"));
+            } else if (kind.equals("external")) {
+                AgentAdmissionProtocol.fields(source, "kind", "runtimeId", "artifactId", "packageDigest", "catalogDigest");
+                ExternalArtifacts.artifactId(source.get("artifactId"));
+                AgentAdmissionProtocol.digest(AgentAdmissionProtocol.string(source.get("packageDigest"), 71));
             } else if (kind.equals("declarative")) {
                 AgentAdmissionProtocol.fields(source, "kind", "runtimeId", "compositionId", "runtimeReleaseDigest", "catalogDigest", "definition");
                 identifier(source.get("compositionId"));
@@ -44,6 +48,10 @@ public record PublicationRequest(String version, UUID runtimeId, String sourceKi
     }
 
     public Approved approve(JsonNode catalog) {
+        return approve(catalog, null);
+    }
+
+    Approved approve(JsonNode catalog, ExternalArtifacts.Package external) {
         if (!source.path("catalogDigest").asText().equals(catalog.path("catalogDigest").asText()))
             throw new PublicationException(PublicationException.Kind.CATALOG_STALE);
         try {
@@ -57,15 +65,22 @@ public record PublicationRequest(String version, UUID runtimeId, String sourceKi
                 artifact = selected.get("artifact");
                 canonical = AgentAdmissionProtocol.string(selected.get("artifactDocumentCanonical"), WeaverCanonicalJson.MAX_BYTES);
             } else {
-                ObjectNode document = ((ObjectNode) source.get("definition")).deepCopy();
-                document.put("schemaVersion", 1).put("kind", "agent-data");
-                document.set("runtimeReleaseDigest", source.get("runtimeReleaseDigest"));
-                document.set("compositionId", source.get("compositionId"));
+                JsonNode document;
+                if (sourceKind.equals("external")) {
+                    if (external == null) throw new IllegalArgumentException();
+                    document = external.document();
+                } else {
+                    ObjectNode definition = ((ObjectNode) source.get("definition")).deepCopy();
+                    definition.put("schemaVersion", 1).put("kind", "agent-data");
+                    definition.set("runtimeReleaseDigest", source.get("runtimeReleaseDigest"));
+                    definition.set("compositionId", source.get("compositionId"));
+                    document = definition;
+                }
                 canonical = WeaverCanonicalJson.serialize(document);
                 String digest = WeaverCanonicalJson.digest(document);
                 ObjectNode manifest = JsonNodeFactory.instance.objectNode().put("schemaVersion", 1).put("kind", "agent-data");
-                manifest.set("runtimeReleaseDigest", source.get("runtimeReleaseDigest"));
-                manifest.set("compositionId", source.get("compositionId"));
+                manifest.set("runtimeReleaseDigest", document.get("runtimeReleaseDigest"));
+                manifest.set("compositionId", document.get("compositionId"));
                 ObjectNode created = JsonNodeFactory.instance.objectNode().put("uri", "weaver-agent-data:" + digest).put("digest", digest);
                 created.set("manifest", manifest);
                 artifact = created;
@@ -78,17 +93,17 @@ public record PublicationRequest(String version, UUID runtimeId, String sourceKi
             if (approval == null) throw new IllegalArgumentException();
             // Fixed installed Presets do not consume browser-authored declarations, even when
             // the submitted data happens to equal their approved prebuilt descriptor.
-            if (sourceKind.equals("declarative") && approval.path("publicationMode").asText().equals("prebuilt-only"))
+            if (!sourceKind.equals("prebuilt") && approval.path("publicationMode").asText().equals("prebuilt-only"))
                 throw new IllegalArgumentException();
             if (sourceKind.equals("prebuilt") && approval.path("publicationMode").asText().equals("prebuilt-only"))
                 AgentAdmissionProtocol.approvedPrebuiltArtifact(artifact, canonical, approval);
             else AgentAdmissionProtocol.approvedArtifact(artifact, canonical, approval);
             return new Approved(artifact.deepCopy(), canonical, AgentAdmissionProtocol.uuid(catalog.get("hostStateLineageId")),
-                    catalog.path("catalogDigest").asText());
+                    catalog.path("catalogDigest").asText(), external == null ? null : external.provenance());
         } catch (IllegalArgumentException failure) {
             throw new PublicationException(PublicationException.Kind.SOURCE_NOT_APPROVED);
         }
     }
 
-    public record Approved(JsonNode artifact, String canonical, UUID lineageId, String catalogDigest) {}
+    public record Approved(JsonNode artifact, String canonical, UUID lineageId, String catalogDigest, String externalSource) {}
 }

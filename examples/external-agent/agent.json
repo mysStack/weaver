@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "requiredCapabilities": ["pi-runtime"],
+  "document": {
+    "schemaVersion": 1,
+    "kind": "agent-data",
+    "runtimeReleaseDigest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "compositionId": "demo-composition",
+    "prompt": "Reply with exactly Hello, world! as plain text, with no quotation marks.",
+    "tools": [],
+    "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
+    "outputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+  }
+}

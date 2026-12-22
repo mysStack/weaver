@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import * as Runtime from './runtime-adapter.js';
 
-export const PLATFORM_API_SCHEMA_SHA256 = '504bf761da94c888bbf33df613fbdf09a7dcd188b799231d601e71d70722ad34' as const;
+export const PLATFORM_API_SCHEMA_SHA256 = 'c1c5abe20696d893062d0ef98b1c595c194dacbf4affef01bc7094060e72b2cc' as const;
 
 export const AgentTemplateProblemSchema = z.object({
   "type": z.string().url(),
@@ -197,7 +197,7 @@ export const DeploymentAdmissionProblemSchema = z.object({
   "type": z.string().url(),
   "title": z.string(),
   "status": z.number().int().min(400).max(599),
-  "code": z.union([z.literal("deployment-invalid-request"), z.literal("deployment-idempotency-conflict"), z.literal("deployment-source-mismatch"), z.literal("deployment-catalog-stale"), z.literal("deployment-policy-not-approved"), z.literal("deployment-host-unavailable"), z.literal("deployment-host-not-approved"), z.literal("managed-admission-required"), z.literal("deployment-state-integrity")]),
+  "code": z.union([z.literal("deployment-invalid-request"), z.literal("deployment-idempotency-conflict"), z.literal("deployment-source-mismatch"), z.literal("deployment-catalog-stale"), z.literal("deployment-policy-not-approved"), z.literal("deployment-host-unavailable"), z.literal("deployment-host-not-approved"), z.literal("managed-admission-required"), z.literal("deployment-state-integrity"), z.literal("external-artifact-unavailable"), z.literal("external-artifact-invalid"), z.literal("external-artifact-mismatch"), z.literal("external-artifact-incompatible")]),
   "instance": z.string().optional(),
 }).strict();
 export type DeploymentAdmissionProblem = z.infer<typeof DeploymentAdmissionProblemSchema>;
@@ -226,6 +226,12 @@ export const AgentPublicationSourceSchema = z.union([z.object({
   "runtimeReleaseDigest": z.string().regex(new RegExp("^sha256:[a-f0-9]{64}$", 'u')),
   "catalogDigest": z.string().regex(new RegExp("^sha256:[a-f0-9]{64}$", 'u')),
   "definition": z.lazy(() => AgentPublicationDefinitionSchema),
+}).strict(), z.object({
+  "kind": z.literal("external"),
+  "runtimeId": z.string().regex(new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", 'u')),
+  "artifactId": z.string().regex(new RegExp("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}(?![\\s\\S])", 'u')),
+  "packageDigest": z.string().regex(new RegExp("^sha256:[a-f0-9]{64}$", 'u')),
+  "catalogDigest": z.string().regex(new RegExp("^sha256:[a-f0-9]{64}$", 'u')),
 }).strict()]);
 export type AgentPublicationSource = z.infer<typeof AgentPublicationSourceSchema>;
 
@@ -239,7 +245,7 @@ export const PublicationProblemSchema = z.object({
   "type": z.string().url(),
   "title": z.string(),
   "status": z.number().int().min(400).max(599),
-  "code": z.union([z.literal("publication-invalid-request"), z.literal("publication-source-not-approved"), z.literal("publication-catalog-stale"), z.literal("publication-idempotency-conflict"), z.literal("publication-version-conflict"), z.literal("publication-host-unavailable"), z.literal("publication-host-not-approved"), z.literal("publication-state-integrity"), z.literal("managed-publication-required"), z.literal("managed-admission-required")]),
+  "code": z.union([z.literal("publication-invalid-request"), z.literal("publication-source-not-approved"), z.literal("publication-catalog-stale"), z.literal("publication-idempotency-conflict"), z.literal("publication-version-conflict"), z.literal("publication-host-unavailable"), z.literal("publication-host-not-approved"), z.literal("publication-state-integrity"), z.literal("managed-publication-required"), z.literal("managed-admission-required"), z.literal("external-artifact-unavailable"), z.literal("external-artifact-invalid"), z.literal("external-artifact-mismatch"), z.literal("external-artifact-incompatible")]),
   "instance": z.string().optional(),
 }).strict();
 export type PublicationProblem = z.infer<typeof PublicationProblemSchema>;

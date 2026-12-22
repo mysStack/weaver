@@ -13,7 +13,7 @@ import java.util.UUID;
 public interface PublicationCommandMapper {
     record Command(String requestHash, UUID resultId) {}
     record Stored(String documentCanonical, String artifactDigest, UUID runtimeId, String catalogDigest,
-                  UUID hostStateLineageId, UUID runtimeInstalledAgentId, String sourceKind) {}
+                  UUID hostStateLineageId, UUID runtimeInstalledAgentId, String sourceKind, String externalSource) {}
 
     @Select("SELECT request_hash, result_id FROM resource_command WHERE principal=#{principal} AND operation='agent.publish' AND idempotency_key=#{key}")
     // NEVER propagation still binds a SqlSession: do not replay a cached pre-Host miss.
@@ -39,18 +39,18 @@ public interface PublicationCommandMapper {
 
     @Insert("""
             INSERT INTO agent_publication(agent_version_id,artifact_digest,runtime_id,catalog_digest,host_state_lineage_id,
-              runtime_installed_agent_id,source_kind,created_at)
-            VALUES(#{versionId},#{digest},#{runtimeId},#{catalogDigest},#{lineageId},#{installationId},#{sourceKind},#{now})
+              runtime_installed_agent_id,source_kind,external_source,created_at)
+            VALUES(#{versionId},#{digest},#{runtimeId},#{catalogDigest},#{lineageId},#{installationId},#{sourceKind},CAST(#{externalSource} AS jsonb),#{now})
             """)
     int insertPublication(@Param("versionId") UUID versionId, @Param("digest") String digest,
                           @Param("runtimeId") UUID runtimeId, @Param("catalogDigest") String catalogDigest,
                           @Param("lineageId") UUID lineageId, @Param("installationId") UUID installationId,
-                          @Param("sourceKind") String sourceKind,
+                          @Param("sourceKind") String sourceKind, @Param("externalSource") String externalSource,
                           @Param("now") OffsetDateTime now);
 
     @Select("""
             SELECT d.document_canonical,p.artifact_digest,p.runtime_id,p.catalog_digest,p.host_state_lineage_id,
-              p.runtime_installed_agent_id,p.source_kind
+              p.runtime_installed_agent_id,p.source_kind,p.external_source::text AS external_source
             FROM agent_publication p JOIN agent_artifact_document d ON d.digest=p.artifact_digest
             WHERE p.agent_version_id=#{versionId}
             """)

@@ -74,7 +74,7 @@ public class MyBatisPublicationRepository implements PublicationRepository {
             case SAVED -> { }
         }
         if (commands.insertPublication(version.id(), digest, request.runtimeId(), approved.catalogDigest(),
-                approved.lineageId(), installationId, request.sourceKind(), now) != 1) throw integrity();
+                approved.lineageId(), installationId, request.sourceKind(), approved.externalSource(), now) != 1) throw integrity();
         audits.append(ids.get(), principal, "agent-version.created", "agent-version", version.id().toString(), "{}", now.toInstant());
         return new Result(true, version);
     }

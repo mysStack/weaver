@@ -8,20 +8,25 @@ import { CreateAgentPublicationRequestSchema, PublicationProblemSchema } from '.
 
 const digest = `sha256:${'a'.repeat(64)}`;
 const source = { kind: 'prebuilt', runtimeId: '00000000-0000-0000-0000-000000000001', artifactId: 'report-v1', catalogDigest: digest };
+const external = { ...source, kind: 'external', artifactId: 'hello-v1', packageDigest: digest };
 const definition = { prompt: 'Analyze 中文 orders', tools: ['read_value'], inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false }, outputSchema: { type: 'string' } };
 const declarative = { kind: 'declarative', runtimeId: source.runtimeId, compositionId: 'fixture/v1', catalogDigest: digest, runtimeReleaseDigest: digest, definition };
 
 describe('publication structural contracts (approval and bounded Agent-data semantics remain server-owned)', () => {
-  it('keeps JSON Schema and generated Zod aligned for both source kinds and fixed Problems', async () => {
+  it('keeps JSON Schema and generated Zod aligned for all source kinds and fixed Problems', async () => {
     const schema = JSON.parse(await readFile(resolve(import.meta.dirname, '../../../contracts/platform/schemas/platform-api.schema.json'), 'utf8')) as { $id: string };
     const ajv = new Ajv2020Module.default({ allErrors: true, strict: true });
     addFormatsModule.default(ajv); ajv.addSchema(schema);
     const requestValidator = ajv.getSchema(`${schema.$id}#/$defs/CreateAgentPublicationRequest`);
-    for (const value of [{ version: 'v1', source }, { version: 'v2', source: declarative }]) {
+    for (const value of [{ version: 'v1', source }, { version: 'v2', source: declarative }, { version: 'v3', source: external }]) {
       expect(requestValidator?.(value)).toBe(true);
       expect(CreateAgentPublicationRequestSchema.safeParse(value).success).toBe(true);
     }
     for (const value of [
+      ...['../file', 'https://example.invalid/a', 'x/y', 'a\n', ''].map(artifactId =>
+        ({ version: 'v3', source: { ...external, artifactId } })),
+      { version: 'v3', source: { ...external, packageDigest: 'sha256:bad' } },
+      { version: 'v3', source: { ...external, token: 'forbidden' } },
       { version: 'v1', source, endpoint: 'https://untrusted.invalid' },
       { version: 'v1', source: { ...source, artifactUri: 'file:///untrusted' } },
       { version: 'v1', source: { ...source, kind: 'import' } },

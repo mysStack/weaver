@@ -47,10 +47,13 @@ export function ManagedPublicationDialog({ agents, initialAgentId, onClose }: {
   const cache = useQueryClient();
   const command = useFrozenCommand<{ agentId: string; request: CreateAgentPublicationRequest }>('publication');
   const [agentId, setAgentId] = useState(command.snapshot?.agentId ?? (initialAgentId || agents[0]?.id || ''));
-  const [mode, setMode] = useState<'prebuilt' | 'declarative'>(command.snapshot?.request.source.kind ?? 'prebuilt');
+  const [mode, setMode] = useState<CreateAgentPublicationRequest['source']['kind']>(command.snapshot?.request.source.kind ?? 'prebuilt');
   const [version, setVersion] = useState(command.snapshot?.request.version ?? '');
   const [runtimeId, setRuntimeId] = useState(command.snapshot?.request.source.runtimeId ?? '');
   const [artifactId, setArtifactId] = useState(command.snapshot?.request.source.kind === 'prebuilt' ? command.snapshot.request.source.artifactId : '');
+  const frozenExternal = command.snapshot?.request.source.kind === 'external' ? command.snapshot.request.source : undefined;
+  const [externalId, setExternalId] = useState(frozenExternal?.artifactId ?? '');
+  const [packageDigest, setPackageDigest] = useState(frozenExternal?.packageDigest ?? '');
   const [compositionId, setCompositionId] = useState(command.snapshot?.request.source.kind === 'declarative' ? command.snapshot.request.source.compositionId : '');
   const [templateId, setTemplateId] = useState('');
   const initialDefinition = command.snapshot?.request.source.kind === 'declarative' ? command.snapshot.request.source.definition : undefined;
@@ -109,7 +112,11 @@ export function ManagedPublicationDialog({ agents, initialAgentId, onClose }: {
       if (!catalog.data || catalog.isError || catalog.isFetching) throw new Error('Refresh the approved catalog before publishing.');
       let request: CreateAgentPublicationRequest;
       if (mode === 'prebuilt') request = { version: version.trim(), source: { kind: mode, runtimeId: runtimeId.trim(), artifactId: artifactId.trim(), catalogDigest: catalog.data.catalogDigest.trim() } };
-      else {
+      else if (mode === 'external') {
+        request = { version: version.trim(), source: {
+          kind: mode, runtimeId, artifactId: externalId.trim(), packageDigest: packageDigest.trim(), catalogDigest: catalog.data.catalogDigest,
+        } };
+      } else {
         if (copiedTemplateMismatch) throw new Error('This Runtime does not provide the template’s exact release and composition.');
         if (!composition || !prompt.trim()) throw new Error('Select a composition and enter a prompt.');
         const input: unknown = JSON.parse(inputSchema); const output: unknown = JSON.parse(outputSchema);
@@ -121,14 +128,17 @@ export function ManagedPublicationDialog({ agents, initialAgentId, onClose }: {
     } catch (error) { setValidation(error instanceof SyntaxError ? new Error('Use the supported bounded schema format.') : error as Error); }
   }
   return <Dialog title={t('Publish version')} eyebrow={t('Immutable Agent publication')} onClose={close}><form onSubmit={submit}>
-    <p>{t('Choose installed capabilities or declare a new Agent. Publishing does not deploy or run it.')}</p>
+    <p>{t('Select an installed Agent, an external artifact or a new declaration. Publishing does not deploy or run it.')}</p>
     {locked ? <p role="status">{t('Outcome unknown. Fields are frozen; retry sends the exact same request and identity.')}</p> : null}
     <fieldset disabled={locked || mutation.isPending} className="onboarding-fields">
       <label className="field"><span>{t('Agent')}</span><select value={agentId} onChange={(event) => setAgentId(event.target.value)}>{agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}</select></label>
       <label className="field"><span>{t('Version')}</span><input value={version} maxLength={100} onChange={(event) => setVersion(event.target.value)} placeholder="1.0.0" /></label>
-      <label className="field"><span>{t('Publication mode')}</span><select value={mode} onChange={(event) => setMode(event.target.value as 'prebuilt' | 'declarative')}><option value="prebuilt">{t('Installed Agent')}</option><option value="declarative">{t('Declarative Agent')}</option></select></label>
+      <label className="field"><span>{t('Publication mode')}</span><select value={mode} onChange={(event) => setMode(event.target.value as typeof mode)}><option value="prebuilt">{t('Installed Agent')}</option><option value="declarative">{t('Declarative Agent')}</option><option value="external">{t('External artifact')}</option></select></label>
       <label className="field"><span>{t('Runtime')}</span><select value={runtimeId} onChange={(event) => { if (mode === 'declarative' && declarationDirty && !window.confirm(t('Replace the current declaration with this template?'))) return; setCopiedTemplate(null); setDeclarationDirty(false); setRuntimeId(event.target.value); setCompositionId(''); setArtifactId(''); }}><option value="">{t('Select an online Runtime')}</option>{(locked && runtimes.data?.items.find((item) => item.id === runtimeId) ? [runtimes.data.items.find((item) => item.id === runtimeId)!] : actionableRuntimes).map((runtime) => <option key={runtime.id} value={runtime.id}>{runtime.name}</option>)}</select></label>
-      {mode === 'prebuilt' ? <label className="field"><span>{t('Installed artifact')}</span><select value={artifactId} onChange={(event) => setArtifactId(event.target.value)}>{catalog.data?.prebuiltAgents.map((artifact) => <option key={artifact.artifactId} value={artifact.artifactId}>{artifact.artifactId}</option>)}</select></label> : <>
+      {mode === 'external' ? <>
+        <label className="field"><span>{t('External artifact ID')}</span><input value={externalId} maxLength={128} onChange={(event) => setExternalId(event.target.value)} placeholder="hello-v1" /></label>
+        <label className="field"><span>{t('Package digest')}</span><input value={packageDigest} maxLength={71} onChange={(event) => setPackageDigest(event.target.value)} placeholder="sha256:…" /></label>
+      </> : mode === 'prebuilt' ? <label className="field"><span>{t('Installed artifact')}</span><select value={artifactId} onChange={(event) => setArtifactId(event.target.value)}>{catalog.data?.prebuiltAgents.map((artifact) => <option key={artifact.artifactId} value={artifact.artifactId}>{artifact.artifactId}</option>)}</select></label> : <>
         <label className="field"><span>{t('Composition')}</span><select value={compositionId} onChange={(event) => { if (declarationDirty && !window.confirm(t('Replace the current declaration with this template?'))) return; setCopiedTemplate(null); setDeclarationDirty(false); setCompositionId(event.target.value); }}>{catalog.data?.compositions.filter(supportsDeclaration).map((item) => <option key={item.compositionId} value={item.compositionId}>{item.compositionId}</option>)}</select></label>
         {catalog.data && !catalog.data.compositions.some(supportsDeclaration) ? <p role="status">{t('This Runtime provides fixed installed Agents only. Use Installed Agent mode; their presets cannot be edited here.')}</p> : null}
         {templates.length ? <label className="field"><span>{t('Template')}</span><select value={templateId} onChange={(event) => {
@@ -157,6 +167,6 @@ export function ManagedPublicationDialog({ agents, initialAgentId, onClose }: {
     {!locked && catalog.data ? <button type="button" className="button button--ghost" onClick={() => void catalog.refetch()}>{t('Refresh approved catalog')}</button> : null}
     {!catalog.isPending && !catalog.isError && mode === 'prebuilt' && catalog.data?.prebuiltAgents.length === 0 ? <p role="status">{t('No installed artifacts. Choose declarative mode or ask an operator to install a release.')}</p> : null}
     {validation ? <ErrorState error={validation} /> : null}{mutation.error ? <ErrorState error={mutation.error} /> : null}
-    <div className="dialog__actions"><button type="button" className="button button--ghost" onClick={close} disabled={mutation.isPending}>{t('Cancel')}</button><button type="submit" data-initial-focus={locked ? 'true' : undefined} className="button button--primary" disabled={!online || mutation.isPending || (!locked && (!runtimeId || !catalog.data || catalog.isError || catalog.isFetching || !version.trim() || (mode === 'prebuilt' ? !artifactId : !composition || copiedTemplateMismatch)))}>{mutation.isPending ? t('Saving…') : locked ? t('Retry submission') : t('Publish version')}</button></div>
+    <div className="dialog__actions"><button type="button" className="button button--ghost" onClick={close} disabled={mutation.isPending}>{t('Cancel')}</button><button type="submit" data-initial-focus={locked ? 'true' : undefined} className="button button--primary" disabled={!online || mutation.isPending || (!locked && (!runtimeId || !catalog.data || catalog.isError || catalog.isFetching || !version.trim() || (mode === 'external' ? !externalId.trim() || !packageDigest.trim() : mode === 'prebuilt' ? !artifactId : !composition || copiedTemplateMismatch)))}>{mutation.isPending ? t('Saving…') : locked ? t('Retry submission') : t('Publish version')}</button></div>
   </form></Dialog>;
 }
