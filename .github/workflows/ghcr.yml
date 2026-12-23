@@ -1,0 +1,143 @@
+name: Weaver OCI packages
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/ghcr.yml'
+      - '.github/scripts/install-oras.sh'
+      - 'examples/external-agent/**'
+      - '**/Dockerfile'
+      - '**/.dockerignore'
+      - 'scripts/local-dev.mjs'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish verified commit images and demo package to GHCR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Install verified ORAS
+        run: bash .github/scripts/install-oras.sh
+      - name: Build and verify platform
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm verify
+          pnpm --dir apps/platform-web test
+          ./mvnw -B -ntp -Dapi.version=1.44 -f apps/platform-api/pom.xml verify
+      - name: Build Linux amd64 images locally
+        run: |
+          set -euo pipefail
+          cp "$(command -v oras)" examples/external-agent/oras
+          build() {
+            local tag="weaver-$1:$GITHUB_SHA"
+            shift
+            docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$tag" "$@"
+            echo "$tag" >> "$RUNNER_TEMP/images.txt"
+          }
+          build platform-api apps/platform-api
+          build platform-web apps/platform-web
+          build pi-durable-host -f tools/pi-durable-host-admission/container/Dockerfile tools/pi-durable-host-admission
+          for component in operator builder; do
+            build "runtime-$component" -f "runtime-operator/$component/Dockerfile" \
+              --build-arg GO_IMAGE=golang:1.26-bookworm --build-arg GOPROXY=https://proxy.golang.org,direct runtime-operator
+          done
+          build agent-sync examples/external-agent
+      - name: Round trip using an isolated registry, PostgreSQL and the Pi Host
+        run: |
+          set -euo pipefail
+          registry=$(docker run -d --rm -p 127.0.0.1::5000 registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373)
+          trap 'docker stop "$registry"' EXIT
+          addr=$(docker port "$registry" 5000/tcp)
+          curl -fsS --retry 8 --retry-all-errors "http://$addr/v2/"
+          export WEAVER_TEST_REGISTRY="$addr"
+          node --test examples/external-agent/oci.test.mjs
+          pin=$(node examples/external-agent/oci.mjs push "$addr/weaver/demo:smoke")
+          WEAVER_DEMO_OCI_REF=$(jq -er .reference <<<"$pin")
+          WEAVER_DEMO_PACKAGE_DIGEST=$(jq -er .packageDigest <<<"$pin")
+          export WEAVER_DEMO_OCI_REF WEAVER_DEMO_PACKAGE_DIGEST
+          docker run --rm --network host --tmpfs /packages:uid=1000,gid=1000 \
+            "weaver-agent-sync:$GITHUB_SHA" "$WEAVER_DEMO_OCI_REF" "$WEAVER_DEMO_PACKAGE_DIGEST" /packages
+          node scripts/local-dev.mjs --external --model faux --once
+      - name: Save exactly the tested images
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: |
+          mapfile -t images < "$RUNNER_TEMP/images.txt"
+          docker save -o "$RUNNER_TEMP/images.tar" "${images[@]}"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        with:
+          name: verified-images
+          path: |
+            ${{ runner.temp }}/images.tar
+            ${{ runner.temp }}/images.txt
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: bash .github/scripts/install-oras.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/images
+      - name: Push by commit and record immutable references
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKER_CONFIG: ${{ runner.temp }}/ghcr-auth
+        run: |
+          set -euo pipefail
+          docker load -i "$RUNNER_TEMP/images/images.tar"
+          mkdir -m 700 -p "$DOCKER_CONFIG"
+          trap 'docker logout ghcr.io' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          owner="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          while read -r tag; do
+            docker tag "$tag" "$owner/$tag"
+            docker push "$owner/$tag"
+            repo="$owner/${tag%:*}"
+            pin=$(docker inspect --type image --format '{{range .RepoDigests}}{{println .}}{{end}}' "$owner/$tag" | grep -F "$repo@sha256:" | head -1)
+            echo "- $pin" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/images/images.txt"
+          node examples/external-agent/oci.mjs push "$owner/weaver-agent-demo:$GITHUB_SHA" | tee agent-pin.json
+          jq -r 'to_entries[] | "- " + .key + " = " + .value' agent-pin.json >> "$GITHUB_STEP_SUMMARY"

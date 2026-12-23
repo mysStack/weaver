@@ -14,6 +14,9 @@
  *
  * Environment:
  *   DEEPSEEK_API_KEY   real-model key (also sets --model real)
+ *   WEAVER_DEMO_DOCKER_NETWORK  optional Docker bridge network for the demo database
+ *   WEAVER_DEMO_OCI_REF      pinned OCI reference for --external (requires ORAS)
+ *   WEAVER_DEMO_PACKAGE_DIGEST  expected package digest for that reference
  *   WEAVER_MODEL_ID    model id, default deepseek-flash
  *   WEAVER_API_PORT    control-plane port, default 18080
  *   WEAVER_HOST_PORT   runtime-host port, default 8092
@@ -107,7 +110,8 @@ async function waitFor(fn, label, timeoutMs = 90_000) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function ensurePg() {
-  const res = run("docker", ["run", "-d", "--rm", "-p", "127.0.0.1::5432",
+  const network = process.env.WEAVER_DEMO_DOCKER_NETWORK;
+  const res = run("docker", ["run", "-d", "--rm", ...(network ? ["--network", network] : []), "-p", "127.0.0.1::5432",
     "-e", "POSTGRES_USER=weaver", "-e", "POSTGRES_PASSWORD=weaver", "-e", "POSTGRES_DB=weaver",
     EXTERNAL ? "postgres:16-alpine" : "postgres:16"]);
   const id = res.stdout?.trim();
@@ -252,11 +256,17 @@ async function catalogDigest() {
 
 function publishExternal() {
   const directory = mkdtempSync(join(tmpdir(), "weaver-external-"));
-  const build = run(process.execPath, [join(REPO, "examples/external-agent/publish.mjs"), directory]);
-  if (build.status !== 0) throw new Error("external package build failed");
+  const ref = process.env.WEAVER_DEMO_OCI_REF;
+  const expected = process.env.WEAVER_DEMO_PACKAGE_DIGEST;
+  if (Boolean(ref) !== Boolean(expected)) throw new Error("Provide both OCI reference and package digest");
+  const example = join(REPO, "examples/external-agent");
+  const build = run(process.execPath, ref
+    ? [join(example, "oci.mjs"), "pull", ref, expected, directory]
+    : [join(example, "publish.mjs"), directory]);
+  if (build.status !== 0) throw new Error(ref ? "pinned OCI package import failed" : "external package build failed");
   const external = JSON.parse(build.stdout);
   process.env.WEAVER_EXTERNAL_ARTIFACTS_DIR = directory;
-  log("external package published", external);
+  log(ref ? "OCI package verified" : "external package published", external);
   return external;
 }
 

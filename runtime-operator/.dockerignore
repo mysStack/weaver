@@ -1,0 +1,5 @@
+*
+!operator/go.mod
+!operator/go.sum
+!operator/**/*.go
+!operator/**/testdata/**

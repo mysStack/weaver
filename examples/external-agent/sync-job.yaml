@@ -1,0 +1,59 @@
+# Replace the owner and all three digests with the verified release summary.
+# Run in the API namespace with a pre-provisioned shared PVC and GHCR read secret.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: weaver-agent-sync-
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 360
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+        kubernetes.io/os: linux
+      imagePullSecrets:
+        - name: ghcr-read
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sync
+          image: ghcr.io/OWNER/weaver-agent-sync@sha256:SYNC_IMAGE_DIGEST
+          args:
+            - ghcr.io/OWNER/weaver-agent-demo@sha256:MANIFEST_DIGEST
+            - sha256:PACKAGE_DIGEST
+            - /packages
+          env:
+            - name: DOCKER_CONFIG
+              value: /auth
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: "1", memory: 256Mi }
+          volumeMounts:
+            - { name: packages, mountPath: /packages }
+            - { name: auth, mountPath: /auth, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: packages
+          persistentVolumeClaim:
+            claimName: weaver-agent-packages
+        - name: auth
+          secret:
+            secretName: ghcr-read
+            items:
+              - { key: .dockerconfigjson, path: config.json, mode: 0440 }
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

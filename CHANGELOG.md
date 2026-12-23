@@ -12,6 +12,10 @@
 
 ### Added
 
+- **OCI delivery** (#49). Build six Linux amd64 images and an ORAS Agent package.
+  The GitHub Actions workflow tests against a local registry on relevant pushes.
+  Only an explicit manual publish uploads to GHCR. The sync Job pins manifest
+  and package digests and writes to the existing external Agent directory.
 - **External Agent packages** (#49). The console and publication API accept a pinned
   package from an operator-managed directory. Weaver verifies the release, digest
   and required capabilities at publication, deployment and dispatch. Flyway

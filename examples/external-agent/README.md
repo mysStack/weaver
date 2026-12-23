@@ -68,3 +68,39 @@ JOIN agent_version v ON v.id = r.agent_version_id
 JOIN agent_publication p ON p.agent_version_id = v.id
 WHERE r.id = :run_id AND p.source_kind = 'external';
 ```
+
+## GitHub Actions 与 GHCR
+
+[Weaver OCI packages](../../.github/workflows/ghcr.yml) 在相关分支变更时构建 Linux amd64 镜像，使用临时 Registry 验证 ORAS 上传、拉取和 Weaver 运行。分支推送不登录 GHCR。工作流进入默认分支后，可在 Actions 手动运行，选择受信的提交所在分支或标签并勾选 `publish` 才会发布。仅发布任务获得 `packages: write`，使用短期 `GITHUB_TOKEN`。已有同名包需授予该仓库 Actions 写入权限。请在 GitHub Packages 确认包的可见性。
+
+所有包使用 `ghcr.io/<小写账号或组织>/<包名>:<完整提交 SHA>`。部署时使用发布摘要中记录的 `@sha256:…`，保护发布记录并保留引用的历史包。标签本身可以被覆盖。
+
+| 名称 | 用途 |
+| --- | --- |
+| `weaver-platform-api`、`weaver-platform-web` | Java 控制面与 Web 控制台 |
+| `weaver-pi-durable-host` | Pi Runtime 基础镜像，供 Host Deployment 和 Operator 的 RUNTIME_BASE_IMAGE 使用 |
+| `weaver-runtime-operator`、`weaver-runtime-builder` | Operator 及其构建 Job |
+| `weaver-agent-sync` | 以非 root 身份运行 ORAS 同步任务 |
+| `weaver-agent-demo` | 单层 Agent 数据包，不能作为容器启动 |
+
+### 使用 ORAS 1.3.0 同步
+
+在仓库根目录设置 `REF` 为发布摘要中的 `reference`，设置 `DIGEST` 为 `packageDigest`。前者固定 OCI 清单，后者校验包的完整字节。私有仓库可用 `oras login ghcr.io` 交互登录，读取端只需要包的读取权限。若单独运行发布器，在独立项目中保留 `agent.json`、`publish.mjs` 和 `oci.mjs`，使用 `node oci.mjs push ghcr.io/OWNER/weaver-agent-demo:TAG`。将 OWNER 换成小写账号名。
+
+```bash
+mkdir -p ./packages-out
+node examples/external-agent/oci.mjs pull "$REF" "$DIGEST" ./packages-out
+```
+
+拉取端校验清单、媒体类型、单层大小和包摘要，仅下载指定 blob，忽略远端文件名。通过同一文件系统上的硬链接原子写入。相同文件可重复同步，已有不同内容则拒绝覆盖。将该目录只读挂载给控制面，使用输出的 `artifactId` 和 `packageDigest` 按前述流程登记。制品库短时不可用时，已同步的本地快照仍可供运行。新同步失败时没有版本回退。仅回环地址 `127.0.0.1:端口` 使用测试用 HTTP，其余地址使用 HTTPS。
+
+可直接用已发布的示例做本地联调，临时目录与正式目录隔离。
+
+```bash
+WEAVER_DEMO_OCI_REF="$REF" WEAVER_DEMO_PACKAGE_DIGEST="$DIGEST" \
+  node scripts/local-dev.mjs --external --model faux --once
+```
+
+### Kubernetes
+
+在 API 所在命名空间准备支持硬链接的共享 PVC `weaver-agent-packages`，以及类型为 `kubernetes.io/dockerconfigjson` 的只读 Secret `ghcr-read`。将 [同步 Job](sync-job.yaml) 中的 OWNER 和三个摘要换成发布记录中的值，使用 `kubectl create -f sync-job.yaml` 创建一次性任务。镜像拉取和 ORAS 下载分别使用 imagePullSecrets 与挂载的 Docker 配置。不要把写入凭据交给这个 Job。将同一个 PVC 只读挂载到 API，并将 `WEAVER_EXTERNAL_ARTIFACTS_DIR` 指向挂载目录。多副本应在登记前确认所有副本已能读取同一文件。回滚时使用先前保留的制品和镜像摘要，按已有版本切换流程操作。
